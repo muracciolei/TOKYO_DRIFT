@@ -36,7 +36,9 @@ class _DatabaseTreeViewState extends State<DatabaseTreeView> {
   @override
   void didUpdateWidget(covariant DatabaseTreeView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.database != widget.database) {
+    // Reload if database changed or if it's the same database (might have schema changes)
+    if (oldWidget.database != widget.database || 
+        (widget.database != null && oldWidget.database?.path == widget.database?.path)) {
       _loadDatabaseObjects();
     }
   }

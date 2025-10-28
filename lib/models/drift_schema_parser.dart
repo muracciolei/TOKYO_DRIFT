@@ -13,47 +13,53 @@ class DriftSchemaParser {
 
   static DriftSchemaInfo _parseContent(String content, String filePath) {
     final tables = <DriftTableInfo>[];
-    final lines = content.split('\n');
+    final views = <DriftViewInfo>[];
 
-    String? currentTableName;
-    List<DriftColumnInfo> currentColumns = [];
-    bool inTableClass = false;
-
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i].trim();
-
-      // Detectar inicio de clase tabla
-      if (line.startsWith('class ') && line.contains('extends Table')) {
-        final match = RegExp(
-          r'class\s+(\w+)\s+extends\s+Table',
-        ).firstMatch(line);
-        if (match != null) {
-          currentTableName = match.group(1);
-          currentColumns = [];
-          inTableClass = true;
+    // Parsear tablas
+    final tableRegex = RegExp(
+      r'class\s+(\w+)\s+extends\s+Table\s*\{([^}]+)\}',
+      multiLine: true,
+      dotAll: true,
+    );
+    
+    for (final match in tableRegex.allMatches(content)) {
+      final tableName = match.group(1)!;
+      final tableBody = match.group(2)!;
+      final columns = <DriftColumnInfo>[];
+      
+      final columnLines = tableBody.split('\n');
+      for (final line in columnLines) {
+        final trimmed = line.trim();
+        if (trimmed.contains('=>')) {
+          final columnInfo = _parseColumnDefinition(trimmed);
+          if (columnInfo != null) {
+            columns.add(columnInfo);
+          }
         }
       }
-      // Detectar fin de clase tabla
-      else if (inTableClass && line == '}') {
-        if (currentTableName != null && currentColumns.isNotEmpty) {
-          tables.add(
-            DriftTableInfo(
-              name: currentTableName,
-              columns: List.from(currentColumns),
-            ),
-          );
-        }
-        inTableClass = false;
-        currentTableName = null;
-        currentColumns = [];
+      
+      if (columns.isNotEmpty) {
+        tables.add(DriftTableInfo(name: tableName, columns: columns));
       }
-      // Detectar columnas dentro de clase tabla
-      else if (inTableClass && line.contains('=>')) {
-        final columnInfo = _parseColumnDefinition(line);
-        if (columnInfo != null) {
-          currentColumns.add(columnInfo);
-        }
-      }
+    }
+
+    // Parsear vistas - usar comillas simples y capturar todo hasta la comilla de cierre
+    final viewRegex = RegExp(
+      r"class\s+(\w+)\s+extends\s+View\s*\{[^}]*createViewStmt\s*=>\s*'(.+?)'",
+      multiLine: true,
+      dotAll: true,
+    );
+    
+    for (final match in viewRegex.allMatches(content)) {
+      final viewClassName = match.group(1)!;
+      final viewStmt = match.group(2)!;
+      
+      views.add(
+        DriftViewInfo(
+          name: _viewClassNameToViewName(viewClassName),
+          createViewStmt: viewStmt,
+        ),
+      );
     }
 
     // Extraer nombre de la base de datos de la anotación @DriftDatabase
@@ -72,7 +78,18 @@ class DriftSchemaParser {
       filePath: filePath,
       databaseName: databaseName ?? 'UnknownDatabase',
       tables: tables,
+      views: views,
     );
+  }
+  
+  static String _viewClassNameToViewName(String className) {
+    // Convertir de PascalCase a snake_case
+    return className
+        .replaceAllMapped(
+          RegExp(r'[A-Z]'),
+          (match) => '_${match.group(0)!.toLowerCase()}',
+        )
+        .substring(1); // Remove leading underscore
   }
 
   static DriftColumnInfo? _parseColumnDefinition(String line) {
@@ -135,11 +152,13 @@ class DriftSchemaInfo {
   final String filePath;
   final String databaseName;
   final List<DriftTableInfo> tables;
+  final List<DriftViewInfo> views;
 
   DriftSchemaInfo({
     required this.filePath,
     required this.databaseName,
     required this.tables,
+    this.views = const [],
   });
 
   String get fileName => filePath.split(Platform.pathSeparator).last;
@@ -172,6 +191,16 @@ class DriftTableInfo {
         )
         .substring(1); // Remove leading underscore
   }
+}
+
+class DriftViewInfo {
+  final String name;
+  final String createViewStmt;
+
+  DriftViewInfo({
+    required this.name,
+    required this.createViewStmt,
+  });
 }
 
 class DriftColumnInfo {

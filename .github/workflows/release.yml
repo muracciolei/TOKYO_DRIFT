@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+            artifact_name: tokyo-drift-windows.zip
+            build_path: build/windows/x64/runner/Release
+          - os: macos-latest
+            target: macos
+            artifact_name: tokyo-drift-macos.zip
+            build_path: build/macos/Build/Products/Release
+          - os: ubuntu-latest
+            target: linux
+            artifact_name: tokyo-drift-linux.tar.gz
+            build_path: build/linux/x64/release/bundle
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.19.6
+          channel: stable
+
+      - name: Install dependencies (Linux)
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Get Flutter dependencies
+        working-directory: drift_admin
+        run: flutter pub get
+
+      - name: Build for ${{ matrix.target }}
+        working-directory: drift_admin
+        run: flutter build ${{ matrix.target }} --release
+
+      - name: Create Windows archive
+        if: matrix.target == 'windows'
+        working-directory: drift_admin
+        run: |
+          Compress-Archive -Path "${{ matrix.build_path }}/*" -DestinationPath "${{ matrix.artifact_name }}"
+        shell: powershell
+
+      - name: Create macOS archive
+        if: matrix.target == 'macos'
+        working-directory: drift_admin
+        run: |
+          cd ${{ matrix.build_path }}
+          zip -r "../../../${{ matrix.artifact_name }}" .
+
+      - name: Create Linux archive
+        if: matrix.target == 'linux'
+        working-directory: drift_admin
+        run: |
+          cd ${{ matrix.build_path }}
+          tar -czf "../../../${{ matrix.artifact_name }}" .
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-build
+          path: drift_admin/${{ matrix.artifact_name }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Get version
+        id: get_version
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            echo "VERSION=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.get_version.outputs.VERSION }}
+          release_name: TOKYO DRIFT ${{ steps.get_version.outputs.VERSION }}
+          body: |
+            ## 🚗 TOKYO DRIFT ${{ steps.get_version.outputs.VERSION }}
+            
+            ### What's New
+            - Performance improvements and bug fixes
+            - Enhanced SQLite database inspection
+            - Improved Drift schema parsing
+            
+            ### Downloads
+            Choose the appropriate version for your operating system:
+            
+            - **Windows**: `tokyo-drift-windows.zip`
+            - **macOS**: `tokyo-drift-macos.zip` 
+            - **Linux**: `tokyo-drift-linux.tar.gz`
+            
+            ### Installation
+            1. Download the appropriate file for your platform
+            2. Extract the archive
+            3. Run the executable
+            
+            ### System Requirements
+            - Windows 10 or later / macOS 10.15+ / Ubuntu 18.04+
+            - SQLite 3.x (for database files)
+            
+            ---
+            
+            **Full Changelog**: https://github.com/muracciolei/TOKYO_DRIFT/compare/v1.0.0...${{ steps.get_version.outputs.VERSION }}
+          draft: false
+          prerelease: false
+
+      - name: Upload Windows Release Asset
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: artifacts/windows-build/tokyo-drift-windows.zip
+          asset_name: tokyo-drift-windows.zip
+          asset_content_type: application/zip
+
+      - name: Upload macOS Release Asset
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: artifacts/macos-build/tokyo-drift-macos.zip
+          asset_name: tokyo-drift-macos.zip
+          asset_content_type: application/zip
+
+      - name: Upload Linux Release Asset
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: artifacts/linux-build/tokyo-drift-linux.tar.gz
+          asset_name: tokyo-drift-linux.tar.gz
+          asset_content_type: application/gzip

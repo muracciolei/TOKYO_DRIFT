@@ -41,27 +41,36 @@ class _TableStructurePanelState extends State<TableStructurePanel> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _isView = false;
     });
 
     try {
-      // Check if it's a view first
-      final isView = await widget.database.isView(widget.tableName);
-      
-      setState(() {
-        _isView = isView;
-      });
-      
-      if (isView) {
-        // For views, we'll try to get column info from PRAGMA table_info
-        // If that fails, we'll show the view definition instead
-        _columns = await widget.database.getTableSchema(widget.tableName);
-      } else if (widget.database.type == DatabaseType.driftSchema) {
+      if (widget.database.type == DatabaseType.driftSchema) {
+        // Para archivos Drift, primero verificar si es una vista
+        final driftViews = DriftParser.parseDriftViews(widget.database.path);
+        final viewNameLower = widget.tableName.toLowerCase();
+        
+        final driftView = driftViews.cast<DriftView?>().firstWhere(
+          (v) => v!.viewName.toLowerCase() == viewNameLower,
+          orElse: () => null,
+        );
+
+        if (driftView != null) {
+          // Es una vista
+          setState(() {
+            _isView = true;
+            _isLoading = false;
+          });
+          return;
+        }
+
+        // No es una vista, cargar como tabla
         final driftTables = DriftParser.parseDriftFile(widget.database.path);
         final tableNameLower = widget.tableName.toLowerCase();
         final driftTable = driftTables.firstWhere(
           (table) => table.tableName.toLowerCase() == tableNameLower,
           orElse: () => throw Exception(
-            'Table $tableNameLower not found in Drift file. Available tables: ${driftTables.map((t) => t.tableName).join(", ")}',
+            'Table/View $tableNameLower not found in Drift file. Available tables: ${driftTables.map((t) => t.tableName).join(", ")}',
           ),
         );
 
@@ -82,8 +91,20 @@ class _TableStructurePanelState extends State<TableStructurePanel> {
           _isLoading = false;
         });
         return;
+      }
+      
+      // Para bases SQLite, verificar si es vista
+      final isView = await widget.database.isView(widget.tableName);
+      
+      setState(() {
+        _isView = isView;
+      });
+      
+      if (isView) {
+        // Para vistas SQLite, intentar obtener info de columnas
+        _columns = await widget.database.getTableSchema(widget.tableName);
       } else {
-        // Regular table or view - use standard schema method
+        // Tabla regular SQLite
         _columns = await widget.database.getTableSchema(widget.tableName);
       }
 
@@ -237,6 +258,11 @@ class _TableStructurePanelState extends State<TableStructurePanel> {
   }
 
   Widget _buildStructureView() {
+    // Para vistas de Drift, mostrar la definición SQL
+    if (_isView && widget.database.type == DatabaseType.driftSchema) {
+      return _buildViewDefinition();
+    }
+    
     if (_columns.isEmpty) {
       return const Center(child: Text('No columns found'));
     }
@@ -249,6 +275,151 @@ class _TableStructurePanelState extends State<TableStructurePanel> {
           _buildStructureTable(),
           const SizedBox(height: 24),
           _buildAdditionalInfo(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildViewDefinition() {
+    // Obtener la definición SQL de la vista
+    final driftViews = DriftParser.parseDriftViews(widget.database.path);
+    final viewNameLower = widget.tableName.toLowerCase();
+    
+    final driftView = driftViews.cast<DriftView?>().firstWhere(
+      (v) => v!.viewName.toLowerCase() == viewNameLower,
+      orElse: () => null,
+    );
+
+    if (driftView == null) {
+      return const Center(child: Text('View definition not found'));
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.visibility,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.secondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'View Definition',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.copy, size: 20),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: driftView.query));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('View definition copied to clipboard'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        tooltip: 'Copy view definition',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outline.withOpacity(0.2),
+                      ),
+                    ),
+                    child: SelectableText(
+                      driftView.query,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'View Information',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInfoRow('View Name', driftView.viewName),
+                  _buildInfoRow('Type', 'Virtual Table (View)'),
+                  _buildInfoRow(
+                    'Description',
+                    'Views are virtual tables defined by SQL queries. They do not store data but provide a way to query data from underlying tables.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              '$label:',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.7),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
         ],
       ),
     );

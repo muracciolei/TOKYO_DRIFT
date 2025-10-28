@@ -112,21 +112,41 @@ class _DataBrowserPanelState extends State<DataBrowserPanel> {
 
   Future<void> _loadDriftTableData() async {
     try {
-      // Parse Drift file to get table structure
+      // Parse Drift file to get table structure and views
       final driftTables = DriftParser.parseDriftFile(widget.database.path);
+      final driftViews = DriftParser.parseDriftViews(widget.database.path);
 
-      // Find the table (case-insensitive match)
-      final tableNameLower = widget.tableName.toLowerCase();
+      // Find the table or view (case-insensitive match)
+      final objectNameLower = widget.tableName.toLowerCase();
+      
+      // Check if it's a view first
+      DriftView? driftView;
+      try {
+        driftView = driftViews.firstWhere(
+          (v) => v.viewName.toLowerCase() == objectNameLower,
+        );
+      } catch (e) {
+        // Not a view, will check if it's a table
+        driftView = null;
+      }
+
+      if (driftView != null) {
+        // It's a view - load view data
+        await _loadDriftViewData(driftTables, driftViews, driftView);
+        return;
+      }
+
+      // It's a table - load table data
       final driftTable = driftTables.firstWhere(
-        (t) => t.tableName.toLowerCase() == tableNameLower,
-        orElse: () => throw Exception('Table $tableNameLower not found in Drift file. Available tables: ${driftTables.map((t) => t.tableName).join(", ")}'),
+        (t) => t.tableName.toLowerCase() == objectNameLower,
+        orElse: () => throw Exception('Table/View $objectNameLower not found in Drift file. Available tables: ${driftTables.map((t) => t.tableName).join(", ")}, Available views: ${driftViews.map((v) => v.viewName).join(", ")}'),
       );
 
       // Dispose any previous temporary database to ensure schema refresh
       _tempDatabase?.dispose();
 
-      // Create temporary database with the actual table name from drift parser
-      _tempDatabase = DriftParser.createTempDatabase([driftTable]);
+      // Create temporary database with all tables and views
+      _tempDatabase = DriftParser.createTempDatabase(driftTables, driftViews);
 
       // Execute seed data from the Drift file
       DriftParser.executeSeedData(_tempDatabase!, widget.database.path);
@@ -171,6 +191,75 @@ class _DataBrowserPanelState extends State<DataBrowserPanel> {
     } catch (e) {
       setState(() {
         _error = 'Error loading Drift table data: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadDriftViewData(List<DriftTable> tables, List<DriftView> views, DriftView view) async {
+    try {
+      // Dispose any previous temporary database to ensure schema refresh
+      _tempDatabase?.dispose();
+
+      // Create temporary database with all tables and views
+      _tempDatabase = DriftParser.createTempDatabase(tables, views);
+
+      // Execute seed data from the Drift file
+      DriftParser.executeSeedData(_tempDatabase!, widget.database.path);
+
+      // Use the actual view name
+      final actualViewName = view.viewName;
+
+      // For views, we need to query first to get column information
+      final sampleData = _tempDatabase!.select('SELECT * FROM "$actualViewName" LIMIT 1');
+      
+      // Get column names from the first row or from PRAGMA
+      List<ColumnInfo> viewColumns = [];
+      if (sampleData.isNotEmpty) {
+        final firstRow = sampleData.first;
+        viewColumns = firstRow.keys.map((columnName) {
+          final value = firstRow[columnName];
+          String type = 'TEXT';
+          if (value is int) {
+            type = 'INTEGER';
+          } else if (value is double) {
+            type = 'REAL';
+          }
+          return ColumnInfo(
+            name: columnName,
+            type: type,
+            notNull: false,
+            defaultValue: null,
+            primaryKey: false,
+          );
+        }).toList();
+      }
+
+      // Get row count
+      final result = _tempDatabase!.select('SELECT COUNT(*) as count FROM "$actualViewName"');
+      final totalRows = result.first['count'] as int;
+
+      // Load data with pagination and sorting
+      final offset = (_currentPage - 1) * _pageSize;
+      String sql = 'SELECT * FROM "$actualViewName"';
+
+      if (_sortColumn != null) {
+        sql += ' ORDER BY "$_sortColumn" ${_sortAscending ? "ASC" : "DESC"}';
+      }
+
+      sql += ' LIMIT ? OFFSET ?';
+
+      final data = _tempDatabase!.select(sql, [_pageSize, offset]);
+
+      setState(() {
+        _columns = viewColumns;
+        _data = data.map((row) => Map<String, dynamic>.from(row)).toList();
+        _totalRows = totalRows;
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        _error = 'Error loading Drift view data: $e';
         _isLoading = false;
       });
     }

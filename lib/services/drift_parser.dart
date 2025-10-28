@@ -16,6 +16,18 @@ class DriftTable {
   });
 }
 
+class DriftView {
+  final String className;
+  final String viewName;
+  final String query;
+
+  DriftView({
+    required this.className,
+    required this.viewName,
+    required this.query,
+  });
+}
+
 class DriftColumn {
   final String name;
   final String type;
@@ -111,6 +123,45 @@ class DriftParser {
     return tables;
   }
 
+  static List<DriftView> parseDriftViews(String filePath) {
+    final file = File(filePath);
+    if (!file.existsSync()) return [];
+
+    final content = file.readAsStringSync();
+    final views = <DriftView>[];
+
+    // Find classes that extend View
+    final viewRegex = RegExp(
+      r'class\s+(\w+)\s+extends\s+View',
+      multiLine: true,
+    );
+    final viewMatches = viewRegex.allMatches(content);
+
+    for (final viewMatch in viewMatches) {
+      final className = viewMatch.group(1)!;
+      
+      // Find the createViewStmt for this class
+      final stmtPattern = '$className\\s+extends\\s+View\\s*\\{[^}]*String\\s+get\\s+createViewStmt\\s*=>\\s*([\'"])((?:\\\\.|(?!\\1).)*?)\\1';
+      final stmtRegex = RegExp(stmtPattern, multiLine: true, dotAll: true);
+      final stmtMatch = stmtRegex.firstMatch(content);
+      
+      if (stmtMatch != null) {
+        final query = stmtMatch.group(2)!;
+        final viewName = _classNameToTableName(className);
+
+        views.add(
+          DriftView(
+            className: className,
+            viewName: viewName,
+            query: query,
+          ),
+        );
+      }
+    }
+
+    return views;
+  }
+
   static List<DriftColumn> _parseColumns(String classBody) {
     final columns = <DriftColumn>[];
 
@@ -155,9 +206,10 @@ class DriftParser {
         .substring(1); // Remove first _
   }
 
-  static Database createTempDatabase(List<DriftTable> tables) {
+  static Database createTempDatabase(List<DriftTable> tables, [List<DriftView>? views]) {
     final db = sqlite3.openInMemory();
 
+    // Create tables
     for (final table in tables) {
       final columnDefs = table.columns
           .map((col) => col.toSqlDefinition())
@@ -172,10 +224,22 @@ class DriftParser {
       }
     }
 
+    // Create views
+    if (views != null) {
+      for (final view in views) {
+        try {
+          db.execute(view.query);
+          print('View created: ${view.viewName}');
+        } catch (e) {
+          print('Error creating view ${view.viewName}: $e');
+        }
+      }
+    }
+
     return db;
   }
 
-  static void updateDriftFile(String filePath, List<DriftTable> tables) {
+  static void updateDriftFile(String filePath, List<DriftTable> tables, List<DriftView> views) {
     final file = File(filePath);
 
     // Create new file content
@@ -183,11 +247,21 @@ class DriftParser {
     buffer.writeln("import 'package:drift/drift.dart';");
     buffer.writeln();
 
+    // Write tables
     for (final table in tables) {
       buffer.writeln('class ${table.className} extends Table {');
       for (final column in table.columns) {
         buffer.writeln('  ${column.toDriftCode()}');
       }
+      buffer.writeln('}');
+      buffer.writeln();
+    }
+
+    // Write views
+    for (final view in views) {
+      buffer.writeln('class ${view.className} extends View {');
+      buffer.writeln('  @override');
+      buffer.writeln("  String get createViewStmt => '${view.query}';");
       buffer.writeln('}');
       buffer.writeln();
     }
@@ -200,6 +274,8 @@ class DriftParser {
     // Write updated file
     file.writeAsStringSync(buffer.toString());
     print('Drift file updated: $filePath');
+    print('  - ${tables.length} table(s)');
+    print('  - ${views.length} view(s)');
   }
 
   static List<DriftTable> extractTablesFromDatabase(Database db) {
@@ -255,6 +331,31 @@ class DriftParser {
     }
 
     return tables;
+  }
+
+  static List<DriftView> extractViewsFromDatabase(Database db) {
+    final views = <DriftView>[];
+
+    // Get view list
+    final viewNames = db.select(
+      "SELECT name, sql FROM sqlite_master WHERE type='view' AND name NOT LIKE 'sqlite_%'",
+    );
+
+    for (final viewRow in viewNames) {
+      final viewName = viewRow['name'] as String;
+      final sql = viewRow['sql'] as String;
+      final className = _tableNameToClassName(viewName);
+
+      views.add(
+        DriftView(
+          className: className,
+          viewName: viewName,
+          query: sql,
+        ),
+      );
+    }
+
+    return views;
   }
 
   static String _tableNameToClassName(String tableName) {

@@ -3,33 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 import 'dart:io';
 import '../services/drift_parser.dart';
-
-enum SqlQueryType { select, insert, update, delete, create, drop, alter, other }
-
-class QueryResult {
-  final bool isSuccess;
-  final List<Map<String, dynamic>>? data;
-  final String? error;
-  final DateTime timestamp;
-  final SqlQueryType queryType;
-  final int? affectedRows;
-
-  QueryResult({
-    required this.isSuccess,
-    this.data,
-    this.error,
-    required this.timestamp,
-    this.queryType = SqlQueryType.other,
-    this.affectedRows,
-  });
-}
+import '../models/query_result.dart';
 
 class SqlEditorPanel extends StatefulWidget {
   final String? databasePath;
   final Function(String)? onDatabaseSelected;
   final bool _isWorkingMode;
   final Future<void> Function()? onSchemaChanged;
-  final Function(String query, List<Map<String, dynamic>>? results)? onQueryExecuted;
+  final void Function(QueryResult result)? onQueryExecuted;
 
   const SqlEditorPanel({
     super.key,
@@ -82,12 +63,13 @@ class _SqlEditorPanelState extends State<SqlEditorPanel> {
 
   void _loadDriftFileAndCreateTempDatabase() {
     try {
-      // Parse the Drift file
+      // Parse the Drift file for tables and views
       _driftTables = DriftParser.parseDriftFile(widget.databasePath!);
+      final driftViews = DriftParser.parseDriftViews(widget.databasePath!);
 
       if (_driftTables.isNotEmpty) {
-        // Create temporary database with Drift structure
-        _workingDatabase = DriftParser.createTempDatabase(_driftTables);
+        // Create temporary database with Drift structure (tables and views)
+        _workingDatabase = DriftParser.createTempDatabase(_driftTables, driftViews);
 
         // Execute seed data from the Drift file if it exists
         DriftParser.executeSeedData(_workingDatabase!, widget.databasePath!);
@@ -620,7 +602,7 @@ class _SqlEditorPanelState extends State<SqlEditorPanel> {
 
       // Notify parent about query execution
       if (widget.onQueryExecuted != null) {
-        widget.onQueryExecuted!(query, result.data);
+        widget.onQueryExecuted!(result);
       }
 
       // Only close connection if not work mode and not Drift
@@ -630,16 +612,21 @@ class _SqlEditorPanelState extends State<SqlEditorPanel> {
         db.dispose();
       }
     } catch (e) {
+      final errorResult = QueryResult(
+        isSuccess: false,
+        error: e.toString(),
+        timestamp: DateTime.now(),
+        queryType: _detectQueryType(query),
+      );
+      
       setState(() {
-        _queryHistory.add(
-          QueryResult(
-            isSuccess: false,
-            error: e.toString(),
-            timestamp: DateTime.now(),
-            queryType: _detectQueryType(query),
-          ),
-        );
+        _queryHistory.add(errorResult);
       });
+      
+      // Notify parent about error
+      if (widget.onQueryExecuted != null) {
+        widget.onQueryExecuted!(errorResult);
+      }
     } finally {
       setState(() {
         _isExecuting = false;
@@ -664,13 +651,16 @@ class _SqlEditorPanelState extends State<SqlEditorPanel> {
     if (_workingDatabase == null || widget.databasePath == null) return;
 
     try {
-      // Extract current database structure
+      // Extract current database structure (tables and views)
       final updatedTables = DriftParser.extractTablesFromDatabase(
         _workingDatabase!,
       );
+      final updatedViews = DriftParser.extractViewsFromDatabase(
+        _workingDatabase!,
+      );
 
-      // Update Drift file
-      DriftParser.updateDriftFile(widget.databasePath!, updatedTables);
+      // Update Drift file with both tables and views
+      DriftParser.updateDriftFile(widget.databasePath!, updatedTables, updatedViews);
 
       // Update local reference
       _driftTables = updatedTables;
@@ -687,7 +677,7 @@ class _SqlEditorPanelState extends State<SqlEditorPanel> {
             data: [
               {
                 'message':
-                    '✅ Drift file updated successfully with ${updatedTables.length} table(s)',
+                    '✅ Drift file updated successfully with ${updatedTables.length} table(s) and ${updatedViews.length} view(s)',
               },
             ],
             timestamp: DateTime.now(),

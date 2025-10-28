@@ -1,6 +1,28 @@
 # TOKYO DRIFT
 
+[![Release](https://img.shields.io/github/v/release/muracciolei/TOKYO_DRIFT?style=for-the-badge)](https://github.com/muracciolei/TOKYO_DRIFT/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/muracciolei/TOKYO_DRIFT/total?style=for-the-badge)](https://github.com/muracciolei/TOKYO_DRIFT/releases)
+[![License](https://img.shields.io/github/license/muracciolei/TOKYO_DRIFT?style=for-the-badge)](LICENSE)
+
 TOKYO DRIFT is a Flutter desktop experience for inspecting and editing local SQLite databases and Drift schema files. The app combines a schema-aware explorer, a table structure viewer, and a SQL playground so you can jump between schema design and data exploration without switching tools.
+
+## 📥 Download
+
+Get the latest version of TOKYO DRIFT for your platform:
+
+<p align="center">
+  <a href="https://github.com/muracciolei/TOKYO_DRIFT/releases/latest/download/tokyo-drift-windows.zip">
+    <img src="https://img.shields.io/badge/Windows-Download-blue?style=for-the-badge&logo=windows" alt="Download for Windows" />
+  </a>
+  <a href="https://github.com/muracciolei/TOKYO_DRIFT/releases/latest/download/tokyo-drift-macos.zip">
+    <img src="https://img.shields.io/badge/macOS-Download-black?style=for-the-badge&logo=apple" alt="Download for macOS" />
+  </a>
+  <a href="https://github.com/muracciolei/TOKYO_DRIFT/releases/latest/download/tokyo-drift-linux.tar.gz">
+    <img src="https://img.shields.io/badge/Linux-Download-orange?style=for-the-badge&logo=linux" alt="Download for Linux" />
+  </a>
+</p>
+
+**[📋 View All Releases](https://github.com/muracciolei/TOKYO_DRIFT/releases)**
 
 ## Key Features
 
@@ -19,7 +41,7 @@ TOKYO DRIFT is a Flutter desktop experience for inspecting and editing local SQL
 ### Installation
 
 ```bash
-git clone https://github.com/wundersoftwarecopilot/TOKYO_DRIFT.git
+git clone https://github.com/muracciolei/TOKYO_DRIFT.git
 cd TOKYO_DRIFT/drift_admin
 flutter pub get
 ```

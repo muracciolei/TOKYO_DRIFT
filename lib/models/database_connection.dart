@@ -24,6 +24,9 @@ class DatabaseConnection {
   }) : _sqlite3Db = sqlite3Db,
        _driftSchema = driftSchema;
 
+  // Getter público para acceder al schema de Drift
+  DriftSchemaInfo? get driftSchema => _driftSchema;
+
   static Future<DatabaseConnection> open(String filePath) async {
     final file = File(filePath);
     if (!await file.exists()) {
@@ -210,14 +213,16 @@ class DatabaseConnection {
   }
 
   Future<List<String>> getViews() async {
-    if (type != DatabaseType.sqlite) {
-      return [];
+    if (type == DatabaseType.sqlite) {
+      final result = _sqlite3Db!.select(
+        "SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name",
+      );
+      return result.map((row) => row['name'] as String).toList();
+    } else {
+      // Para archivos Drift, parsear las vistas del archivo
+      final views = _driftSchema?.views ?? [];
+      return views.map((v) => v.name).toList();
     }
-
-    final result = _sqlite3Db!.select(
-      "SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name",
-    );
-    return result.map((row) => row['name'] as String).toList();
   }
 
   Future<List<String>> getTables() async {
